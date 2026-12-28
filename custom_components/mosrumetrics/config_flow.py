@@ -14,6 +14,7 @@ from homeassistant.helpers import selector
 
 from .api import MosRuApiError, MosRuAuthError, MosRuClient, place_label
 from .const import (
+    CONF_AUTO,
     CONF_BINDINGS,
     CONF_COOKIES,
     CONF_DAY,
@@ -106,6 +107,7 @@ def _settings_schema(opts: dict[str, Any]) -> vol.Schema:
         ),
         vol.Required(CONF_DAY, default=opts.get(CONF_DAY, DEFAULT_DAY)): _number(0, 28),
         vol.Required(CONF_TIME, default=opts.get(CONF_TIME, DEFAULT_TIME)): selector.TimeSelector(),
+        vol.Required(CONF_AUTO, default=opts.get(CONF_AUTO, False)): selector.BooleanSelector(),
         vol.Required(CONF_FRACTIONAL, default=opts.get(CONF_FRACTIONAL, False)): selector.BooleanSelector(),
         vol.Required(CONF_MAX_WATER, default=opts.get(CONF_MAX_WATER, DEFAULT_MAX_WATER)): _number(1, 10000),
         vol.Required(CONF_MAX_POWER, default=opts.get(CONF_MAX_POWER, DEFAULT_MAX_POWER)): _number(1, 100000),

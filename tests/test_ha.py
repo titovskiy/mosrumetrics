@@ -170,6 +170,25 @@ async def main():
         await hass.async_block_till_done()
         assert entry.state is config_entries.ConfigEntryState.LOADED
         assert list(entry.options["bindings"]) == ["water:11"]
+        import datetime
+        hass.config_entries.async_update_entry(entry, options={**entry.options, "notify_day": 20, "auto_submit": True})
+        await hass.async_block_till_done()
+        coord = entry.runtime_data
+        cold = portal.water["counters"][0]
+        cold["currentPeriodValue"] = None
+        portal.calls.clear()
+        hass.states.async_set("sensor.cold", "500", {"unit_of_measurement": "m³"})
+        await coord._on_schedule(datetime.datetime(2027, 1, 20, 10))
+        assert not any(m != "GET" for m, _, _ in portal.calls)
+        assert sent[-1]["message"].startswith("Автоматическая отправка не выполнена")
+        hass.states.async_set("sensor.cold", "110", {"unit_of_measurement": "m³"})
+        await coord._on_schedule(datetime.datetime(2027, 2, 20, 10))
+        assert cold["currentPeriodValue"] == 110
+        assert "Автоматическая отправка:" in edits[-1]["message"]
+        assert coord.pending is None
+        count = len(sent)
+        await coord._on_schedule(datetime.datetime(2027, 2, 20, 10))
+        assert len(sent) == count
         assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_stop()
     print("OK")

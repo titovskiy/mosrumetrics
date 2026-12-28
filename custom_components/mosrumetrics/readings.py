@@ -74,6 +74,7 @@ def build_preview(
     """Собрать снимок показаний. sources: ключ счётчика -> значение или текст ошибки."""
     items: list[dict[str, Any]] = []
     skipped: list[str] = []
+    done: list[str] = []
 
     def add(kind: str, meter_id: str, label: str, info: dict, max_delta: float) -> dict | None:
         source = sources.get(meter_key(kind, meter_id), "нет значения")
@@ -104,7 +105,7 @@ def build_preview(
             skipped.append(f"Вода {meter_id}: {portal.get('water_error') or 'счётчик не найден'}")
             continue
         if info["blocked"]:
-            skipped.append(f"{info['label']}: {info['blocked']}")
+            (done if info.get("done") else skipped).append(f"{info['label']}: {info['blocked']}")
             continue
         limit = min(max_water, info["max_delta"]) if info.get("max_delta") else max_water
         if item := add(WATER, meter_id, info["label"], info, limit):
@@ -117,7 +118,8 @@ def build_preview(
         if not power:
             skipped.append(f"Электричество: {portal.get('electricity_error') or 'счётчик не найден'}")
         elif power["blocked"]:
-            skipped.append(f"Электричество: {power['blocked']}")
+            finished = all(t["done"] for t in power["tariffs"].values())
+            (done if finished else skipped).append(f"Электричество: {power['blocked']}")
         else:
             pending = {t: i for t, i in power["tariffs"].items() if not i["done"]}
             missing = [t for t in pending if t not in power_keys]
@@ -133,7 +135,12 @@ def build_preview(
                 else:
                     skipped.append("Электричество: тарифы отправляются только вместе")
 
-    return {"period": period, "items": items, "skipped": skipped}
+    return {"period": period, "items": items, "skipped": done + skipped, "problems": skipped}
+
+
+def can_auto_submit(preview: dict[str, Any]) -> bool:
+    """Автоотправка допустима, только если все счётчики прошли проверки."""
+    return bool(preview["items"]) and not preview["problems"]
 
 
 def verify_unchanged(preview: dict[str, Any], portal: dict[str, Any], period: str) -> str | None:

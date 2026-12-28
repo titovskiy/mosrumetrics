@@ -892,6 +892,7 @@ class MosRuClient:
                 "period": str(c.get("lastPeriod") or "")[:10],
                 "checkup": str(c.get("checkUpDate") or "")[:10],
                 "blocked": reason,
+                "done": done,
                 "max_delta": 20 * limit if limit else None,
             }
         return result

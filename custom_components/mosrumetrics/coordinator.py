@@ -30,6 +30,7 @@ from .api import (
 from .const import (
     CALLBACK_PREFIX,
     COMMAND,
+    CONF_AUTO,
     CONF_BINDINGS,
     CONF_COOKIES,
     CONF_DAY,
@@ -53,7 +54,7 @@ from .const import (
     UPDATE_MINUTES,
     WATER,
 )
-from .readings import ReadingError, build_preview, convert, render, verify_unchanged
+from .readings import ReadingError, build_preview, can_auto_submit, convert, render, verify_unchanged
 
 _LOGGER = logging.getLogger(__name__)
 _MOSCOW = ZoneInfo("Europe/Moscow")
@@ -212,27 +213,56 @@ class MosRuCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     # ── Предпросмотр и отправка ──────────────────────────────────────────
 
-    async def async_request_confirmation(self) -> dict[str, Any]:
+    def _build(self, portal: dict[str, Any]) -> dict[str, Any]:
+        opts = self.options
+        return build_preview(
+            portal, opts.get(CONF_BINDINGS, {}), self._sources(),
+            period=submission_period(_today()),
+            fractional=bool(opts.get(CONF_FRACTIONAL, False)),
+            max_water=float(opts.get(CONF_MAX_WATER, DEFAULT_MAX_WATER)),
+            max_power=float(opts.get(CONF_MAX_POWER, DEFAULT_MAX_POWER)),
+            mes=self.mes is not None,
+        )
+
+    async def async_auto_submit(self) -> None:
+        """Плановая отправка без подтверждения; при любой проблеме — обычный запрос."""
         async with self._lock:
             try:
                 portal = await self._fresh()
             except HomeAssistantError as err:
                 await self._send(f"Не удалось подготовить показания: {err}")
                 raise
-            opts = self.options
-            preview = build_preview(
-                portal, opts.get(CONF_BINDINGS, {}), self._sources(),
-                period=submission_period(_today()),
-                fractional=bool(opts.get(CONF_FRACTIONAL, False)),
-                max_water=float(opts.get(CONF_MAX_WATER, DEFAULT_MAX_WATER)),
-                max_power=float(opts.get(CONF_MAX_POWER, DEFAULT_MAX_POWER)),
-                mes=self.mes is not None,
-            )
+            preview = self._build(portal)
+            if can_auto_submit(preview):
+                old = self._state.pop("pending", None)
+                if old:
+                    await self._edit(old, render(old, self.config_entry.title) + "\n\nЗаменено автоматической отправкой.")
+                await self._save()
+                text = render(preview, self.config_entry.title)
+                sent = await self._send(text + "\n\n⏳ Отправляю автоматически…")
+                preview.update(chat_id=sent.get("chat_id"), message_id=sent.get("message_id"))
+                await self._deliver(preview, "Автоматическая отправка:")
+                return
+        await self.async_request_confirmation(
+            note="Автоматическая отправка не выполнена: есть проблемы с показаниями."
+            if preview["problems"] else ""
+        )
+
+    async def async_request_confirmation(self, note: str = "") -> dict[str, Any]:
+        async with self._lock:
+            try:
+                portal = await self._fresh()
+            except HomeAssistantError as err:
+                await self._send(f"Не удалось подготовить показания: {err}")
+                raise
+            preview = self._build(portal)
             old = self._state.get("pending")
             if old:
                 await self._edit(old, render(old, self.config_entry.title) + "\n\nЗаменено новым запросом.")
             preview.update(id=secrets.token_hex(6), created=time.time())
             text = render(preview, self.config_entry.title)
+            if note:
+                text = f"{note}\n\n{text}"
             buttons = [[("🔄 Обновить", self._cb("refresh", preview)), ("✖ Пропустить", self._cb("skip", preview))]]
             if preview["items"]:
                 text += "\n\nОтправить эти показания в личный кабинет mos.ru?"
@@ -260,37 +290,44 @@ class MosRuCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._state.pop("pending", None)
             await self._save()
             await self._edit(preview, render(preview, self.config_entry.title) + "\n\n⏳ Отправляю…")
+            return await self._deliver(preview)
 
-            results: list[str] = []
-            water = [i for i in preview["items"] if i["kind"] == WATER]
-            power = [i for i in preview["items"] if i["kind"] == ELECTRICITY]
-            if water:
-                counters = [
-                    {"counterId": i["counter_id"], "num": i["num"], "indication": i["value"]}
-                    for i in water
-                ]
+    async def _deliver(self, preview: dict[str, Any], heading: str = "") -> str:
+        results: list[str] = []
+        water = [i for i in preview["items"] if i["kind"] == WATER]
+        power = [i for i in preview["items"] if i["kind"] == ELECTRICITY]
+        if water:
+            counters = [
+                {"counterId": i["counter_id"], "num": i["num"], "indication": i["value"]}
+                for i in water
+            ]
+            results.append(await self._submit(
+                "Вода", self._client.send_water, self.place_id, preview["period"], counters
+            ))
+        if power:
+            values = {i["id"]: i["value"] for i in power}
+            if self.mes:
                 results.append(await self._submit(
-                    "Вода", self._client.send_water, self.place_id, preview["period"], counters
+                    "Электричество", self._client.send_mes_electricity, *self.mes, values
                 ))
-            if power:
-                values = {i["id"]: i["value"] for i in power}
-                if self.mes:
-                    results.append(await self._submit(
-                        "Электричество", self._client.send_mes_electricity, *self.mes, values
-                    ))
-                else:
-                    results.append(await self._submit(
-                        "Электричество", self._client.send_electricity, self.place_id, values
-                    ))
-            summary = "\n".join(results)
-            self._state["last_result"] = f"{dt_util.now().strftime('%d.%m.%Y %H:%M')}: {summary}"
-            await self._save()
-            await self._edit(preview, render(preview, self.config_entry.title) + "\n\n" + summary)
-            try:
-                self.async_set_updated_data(await self._run(self._fetch))
-            except (MosRuApiError, MosRuAuthError):
-                self.async_update_listeners()
-            return summary
+            else:
+                results.append(await self._submit(
+                    "Электричество", self._client.send_electricity, self.place_id, values
+                ))
+        summary = "\n".join(results)
+        self._state["last_result"] = f"{dt_util.now().strftime('%d.%m.%Y %H:%M')}: {summary}"
+        await self._save()
+        footer = f"{heading}\n{summary}" if heading else summary
+        text = render(preview, self.config_entry.title) + "\n\n" + footer
+        if preview.get("message_id"):
+            await self._edit(preview, text)
+        else:
+            await self._send(text)
+        try:
+            self.async_set_updated_data(await self._run(self._fetch))
+        except (MosRuApiError, MosRuAuthError):
+            self.async_update_listeners()
+        return summary
 
     async def _submit(self, label: str, func, *args) -> str:
         try:
@@ -465,10 +502,18 @@ class MosRuCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         month = now.strftime("%Y-%m")
         if now.day != day or self._state.get("notified_month") == month:
             return
+        auto = bool(self.options.get(CONF_AUTO, False))
+        if auto:
+            # Отмечаем месяц заранее, чтобы автоотправка не повторилась.
+            self._state["notified_month"] = month
+            await self._save()
         try:
-            await self.async_request_confirmation()
+            if auto:
+                await self.async_auto_submit()
+            else:
+                await self.async_request_confirmation()
         except HomeAssistantError as err:
-            _LOGGER.warning("Плановое уведомление не отправлено: %s", err)
+            _LOGGER.warning("Плановая отправка не выполнена: %s", err)
             return
         self._state["notified_month"] = month
         await self._save()
