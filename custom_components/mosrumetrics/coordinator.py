@@ -35,6 +35,7 @@ from .const import (
     CONF_COOKIES,
     CONF_DAY,
     CONF_FRACTIONAL,
+    CONF_INTERVAL,
     CONF_MAX_POWER,
     CONF_MAX_WATER,
     CONF_MES_ACCOUNT,
@@ -96,7 +97,7 @@ class MosRuCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         super().__init__(
             hass, _LOGGER, config_entry=entry, name=DOMAIN,
-            update_interval=timedelta(minutes=UPDATE_MINUTES),
+            update_interval=timedelta(minutes=int(entry.options.get(CONF_INTERVAL, UPDATE_MINUTES))),
         )
         self._client = MosRuClient()
         self._client.restore_session(entry.data.get(CONF_COOKIES) or [])

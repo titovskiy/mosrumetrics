@@ -19,6 +19,7 @@ from .const import (
     CONF_COOKIES,
     CONF_DAY,
     CONF_FRACTIONAL,
+    CONF_INTERVAL,
     CONF_MAX_POWER,
     CONF_MAX_WATER,
     CONF_MES_ACCOUNT,
@@ -33,6 +34,7 @@ from .const import (
     DEFAULT_TIME,
     DOMAIN,
     ELECTRICITY,
+    UPDATE_MINUTES,
     WATER,
 )
 from .coordinator import fetch_portal
@@ -111,6 +113,7 @@ def _settings_schema(opts: dict[str, Any]) -> vol.Schema:
         vol.Required(CONF_FRACTIONAL, default=opts.get(CONF_FRACTIONAL, False)): selector.BooleanSelector(),
         vol.Required(CONF_MAX_WATER, default=opts.get(CONF_MAX_WATER, DEFAULT_MAX_WATER)): _number(1, 10000),
         vol.Required(CONF_MAX_POWER, default=opts.get(CONF_MAX_POWER, DEFAULT_MAX_POWER)): _number(1, 100000),
+        vol.Required(CONF_INTERVAL, default=opts.get(CONF_INTERVAL, UPDATE_MINUTES)): _number(5, 1440),
     })
 
 

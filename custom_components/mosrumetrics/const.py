@@ -14,6 +14,7 @@ CONF_DAY = "notify_day"
 CONF_TIME = "notify_time"
 CONF_FRACTIONAL = "fractional"
 CONF_AUTO = "auto_submit"
+CONF_INTERVAL = "update_interval"
 CONF_MAX_WATER = "max_water_delta"
 CONF_MAX_POWER = "max_electricity_delta"
 

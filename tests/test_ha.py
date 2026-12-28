@@ -126,6 +126,7 @@ async def main():
         assert r["type"] == "create_entry", r
         await hass.async_block_till_done()
         entry = r["result"]
+        assert entry.runtime_data.update_interval.total_seconds() == 45 * 60
         assert entry.state is config_entries.ConfigEntryState.LOADED, entry.state
         print([s.entity_id + "=" + s.state for s in hass.states.async_all() if "mos_ru" in s.entity_id])
 
@@ -166,10 +167,11 @@ async def main():
         o = await hass.config_entries.options.async_init(entry.entry_id)
         labels = [str(k) for k in o["data_schema"].schema]
         o = await hass.config_entries.options.async_configure(o["flow_id"], {labels[0]: "sensor.cold"})
-        o = await hass.config_entries.options.async_configure(o["flow_id"], {"notify_day": 0})
+        o = await hass.config_entries.options.async_configure(o["flow_id"], {"notify_day": 0, "update_interval": 120})
         await hass.async_block_till_done()
         assert entry.state is config_entries.ConfigEntryState.LOADED
         assert list(entry.options["bindings"]) == ["water:11"]
+        assert entry.runtime_data.update_interval.total_seconds() == 120 * 60
         import datetime
         hass.config_entries.async_update_entry(entry, options={**entry.options, "notify_day": 20, "auto_submit": True})
         await hass.async_block_till_done()
