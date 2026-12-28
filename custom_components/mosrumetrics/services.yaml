@@ -1,0 +1,39 @@
+request_confirmation:
+  name: Запросить подтверждение отправки
+  description: Собрать показания и прислать в Telegram сообщение с кнопкой отправки в mos.ru.
+  fields:
+    config_entry_id:
+      name: Квартира
+      selector:
+        config_entry:
+          integration: mosrumetrics
+
+confirm_submission:
+  name: Подтвердить отправку
+  description: Отправить в mos.ru показания из подготовленного запроса.
+  fields:
+    preview_id:
+      name: ID запроса
+      required: true
+      selector:
+        text:
+    config_entry_id:
+      name: Квартира
+      selector:
+        config_entry:
+          integration: mosrumetrics
+
+cancel_submission:
+  name: Отменить запрос
+  description: Отменить подготовленный запрос без отправки.
+  fields:
+    preview_id:
+      name: ID запроса
+      required: true
+      selector:
+        text:
+    config_entry_id:
+      name: Квартира
+      selector:
+        config_entry:
+          integration: mosrumetrics

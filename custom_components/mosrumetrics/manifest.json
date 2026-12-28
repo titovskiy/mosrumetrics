@@ -1,0 +1,14 @@
+{
+  "domain": "mosrumetrics",
+  "name": "Mos.ru Metrics",
+  "version": "1.0.0",
+  "documentation": "https://github.com/titovskiy/mosrumetrics",
+  "issue_tracker": "https://github.com/titovskiy/mosrumetrics/issues",
+  "requirements": [],
+  "dependencies": [],
+  "after_dependencies": ["telegram_bot"],
+  "codeowners": ["@titovskiy"],
+  "config_flow": true,
+  "iot_class": "cloud_polling",
+  "integration_type": "service"
+}
