@@ -31,6 +31,53 @@ actions:
 
 В Telegram сообщение обновляется после каждого действия. Приложение Home Assistant не умеет менять отправленное уведомление, поэтому результат приходит новым уведомлением.
 
+## Карточка расхода и стоимости
+
+Ниже шаблон карточки Markdown. Она показывает разницу между текущим показанием и последним значением на mos.ru и считает стоимость по тарифу из `input_number`. Состояние сенсора `… на mos.ru` — это последняя передача: если показание за период уже принято, там текущее значение, иначе предыдущее.
+
+Строки таблицы собираются в список и выводятся через `join`. Иначе Jinja оставляет пустые строки, и Markdown обрывает таблицу после первой строки.
+
+Подставьте свои сенсоры и helper-ы. В примере два счётчика ХВС, два ГВС и трёхтарифное электричество. Если в платёжке вода считается вместе с водоотведением, в helper воды укажите сумму двух тарифов.
+
+```yaml
+type: markdown
+title: Расход с последней передачи
+content: |
+  {% set rows = [
+    {"name": "ХВС 1", "now": "sensor.neptun_smart_water_counter_s2_p1", "portal": "sensor.mosrumetrics_khvs_no63601505_na_mos_ru", "rate": "input_number.stoimost_khvs", "unit": "м³"},
+    {"name": "ХВС 2", "now": "sensor.neptun_smart_water_counter_s4_p1", "portal": "sensor.mosrumetrics_khvs_no63601506_na_mos_ru", "rate": "input_number.stoimost_khvs", "unit": "м³"},
+    {"name": "ГВС 1", "now": "sensor.neptun_smart_water_counter_s2_p2", "portal": "sensor.mosrumetrics_gvs_no63599658_na_mos_ru", "rate": "input_number.stoimost_gvs", "unit": "м³"},
+    {"name": "ГВС 2", "now": "sensor.neptun_smart_water_counter_s4_p2", "portal": "sensor.mosrumetrics_gvs_no63600023_na_mos_ru", "rate": "input_number.stoimost_gvs", "unit": "м³"},
+    {"name": "Электричество T1", "now": "sensor.elektrichestvo_pik", "portal": "sensor.mosrumetrics_elektrichestvo_t1_na_mos_ru", "rate": "input_number.stoimost_ee_t1", "unit": "кВт·ч"},
+    {"name": "Электричество T2", "now": "sensor.elektrichestvo_night", "portal": "sensor.mosrumetrics_elektrichestvo_t2_na_mos_ru", "rate": "input_number.stoimost_ee_t2", "unit": "кВт·ч"},
+    {"name": "Электричество T3", "now": "sensor.elektrichestvo_pp", "portal": "sensor.mosrumetrics_elektrichestvo_t3_na_mos_ru", "rate": "input_number.stoimost_ee_t3", "unit": "кВт·ч"}
+  ] %}
+  {% set ns = namespace(total=0, lines=[]) %}
+  {% for row in rows %}
+  {% set raw = states(row.now) %}
+  {% set last = states(row.portal) %}
+  {% if raw in ['unknown', 'unavailable', 'none'] or last in ['unknown', 'unavailable', 'none'] %}
+  {% set ns.lines = ns.lines + ['| ' ~ row.name ~ ' | — | — | — | — |'] %}
+  {% else %}
+  {% set unit = state_attr(row.now, 'unit_of_measurement') %}
+  {% set now = raw | float %}
+  {% if unit in ['L', 'l', 'л'] %}{% set now = now / 1000 %}{% endif %}
+  {% if unit == 'Wh' %}{% set now = now / 1000 %}{% endif %}
+  {% if unit == 'MWh' %}{% set now = now * 1000 %}{% endif %}
+  {% set delta = [now - (last | float), 0] | max %}
+  {% set cost = delta * (states(row.rate) | float(0)) %}
+  {% set ns.total = ns.total + cost %}
+  {% set ns.lines = ns.lines + ['| ' ~ row.name ~ ' | ' ~ ('%.3f' | format(now)) ~ ' | ' ~ ('%.3f' | format(last | float)) ~ ' | ' ~ ('%.3f' | format(delta)) ~ ' ' ~ row.unit ~ ' | ' ~ ('%.2f' | format(cost)) ~ ' ₽ |'] %}
+  {% endif %}
+  {% endfor %}
+
+  | Счётчик | Сейчас | На mos.ru | Расход | Сумма |
+  |---|---:|---:|---:|---:|
+  {{ ns.lines | join('\n') }}
+
+  **Итого: {{ '%.2f' | format(ns.total) }} ₽**
+```
+
 ## Автоматическая отправка
 
 В настройках интеграции можно включить «Отправлять автоматически без подтверждения». Тогда в выбранный день показания сразу уходят в mos.ru, если расход по всем счётчикам укладывается в лимиты и остальные проверки пройдены. Результат приходит в выбранные каналы.
