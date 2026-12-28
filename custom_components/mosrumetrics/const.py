@@ -9,7 +9,9 @@ CONF_MES_METER = "mes_meter"
 CONF_METERS = "meters"
 
 CONF_BINDINGS = "bindings"
+CONF_CHANNELS = "channels"
 CONF_TELEGRAM = "telegram_entity"
+CONF_MOBILE = "mobile_entities"
 CONF_DAY = "notify_day"
 CONF_TIME = "notify_time"
 CONF_FRACTIONAL = "fractional"
@@ -32,4 +34,7 @@ UPDATE_MINUTES = 45
 ED_REFRESH_SECONDS = 40 * 60
 
 CALLBACK_PREFIX = "/mosrumetrics"
+MOBILE_PREFIX = "MOSRUMETRICS_"
+CHANNEL_TELEGRAM = "telegram"
+CHANNEL_MOBILE = "mobile"
 COMMAND = "/mosru"

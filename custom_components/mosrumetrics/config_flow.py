@@ -15,7 +15,11 @@ from homeassistant.helpers import selector
 from .api import MosRuApiError, MosRuAuthError, MosRuClient, place_label
 from .const import (
     CONF_AUTO,
+    CHANNEL_MOBILE,
+    CHANNEL_TELEGRAM,
     CONF_BINDINGS,
+    CONF_CHANNELS,
+    CONF_MOBILE,
     CONF_COOKIES,
     CONF_DAY,
     CONF_FRACTIONAL,
@@ -104,8 +108,21 @@ def _number(low: int, high: int) -> selector.NumberSelector:
 
 def _settings_schema(opts: dict[str, Any]) -> vol.Schema:
     return vol.Schema({
+        vol.Required(CONF_CHANNELS, default=opts.get(CONF_CHANNELS, [CHANNEL_TELEGRAM])): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[
+                    selector.SelectOptionDict(value=CHANNEL_TELEGRAM, label="Telegram"),
+                    selector.SelectOptionDict(value=CHANNEL_MOBILE, label="Приложение Home Assistant"),
+                ],
+                multiple=True,
+                translation_key="channels",
+            )
+        ),
         _opt(CONF_TELEGRAM, opts.get(CONF_TELEGRAM)): selector.EntitySelector(
             selector.EntitySelectorConfig(domain="notify", integration="telegram_bot")
+        ),
+        _opt(CONF_MOBILE, opts.get(CONF_MOBILE)): selector.EntitySelector(
+            selector.EntitySelectorConfig(domain="notify", integration="mobile_app", multiple=True)
         ),
         vol.Required(CONF_DAY, default=opts.get(CONF_DAY, DEFAULT_DAY)): _number(0, 28),
         vol.Required(CONF_TIME, default=opts.get(CONF_TIME, DEFAULT_TIME)): selector.TimeSelector(),

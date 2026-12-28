@@ -191,6 +191,35 @@ async def main():
         count = len(sent)
         await coord._on_schedule(datetime.datetime(2027, 2, 20, 10))
         assert len(sent) == count
+        mobile = []
+
+        async def phone(call):
+            mobile.append(dict(call.data))
+
+        hass.services.async_register("notify", "mobile_app_phone", phone)
+        hass.config_entries.async_update_entry(entry, options={**entry.options, "channels": ["mobile"], "mobile_entities": ["notify.mobile_app_phone"]})
+        await hass.async_block_till_done()
+        coord = entry.runtime_data
+        cold["currentPeriodValue"] = None
+        portal.calls.clear()
+        tg_count = len(sent)
+        await coord.async_request_confirmation()
+        assert len(sent) == tg_count and mobile[-1]["data"]["actions"][0]["action"].startswith("MOSRUMETRICS_SEND_")
+        pid = coord.pending["id"]
+        hass.bus.async_fire("mobile_app_notification_action", {"action": f"MOSRUMETRICS_SEND_{pid}"})
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert cold["currentPeriodValue"] == 110
+        assert "Вода: показания приняты" in mobile[-1]["message"] and coord.pending is None
+        hass.bus.async_fire("mobile_app_notification_action", {"action": f"MOSRUMETRICS_SEND_{pid}"})
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert len([1 for m, _, _ in portal.calls if m != "GET"]) == 1
+        hass.config_entries.async_update_entry(entry, options={**entry.options, "mobile_entities": []})
+        await hass.async_block_till_done()
+        coord = entry.runtime_data
+        cold["currentPeriodValue"] = None
+        mobile.clear()
+        await coord.async_request_confirmation()
+        assert mobile and mobile[-1]["data"]["actions"]
         assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_stop()
     print("OK")

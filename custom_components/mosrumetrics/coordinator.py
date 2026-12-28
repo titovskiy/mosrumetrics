@@ -1,4 +1,4 @@
-"""Координатор: сессия mos.ru, предпросмотр и подтверждение в Telegram."""
+"""Координатор: сессия mos.ru, предпросмотр и подтверждение в уведомлениях."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from homeassistant.util import dt as dt_util
+from homeassistant.util import dt as dt_util, slugify
 
 from .api import (
     MosRuApiError,
@@ -29,6 +29,9 @@ from .api import (
 )
 from .const import (
     CALLBACK_PREFIX,
+    CHANNEL_MOBILE,
+    CHANNEL_TELEGRAM,
+    MOBILE_PREFIX,
     COMMAND,
     CONF_AUTO,
     CONF_BINDINGS,
@@ -37,6 +40,8 @@ from .const import (
     CONF_FRACTIONAL,
     CONF_INTERVAL,
     CONF_MAX_POWER,
+    CONF_CHANNELS,
+    CONF_MOBILE,
     CONF_MAX_WATER,
     CONF_MES_ACCOUNT,
     CONF_MES_METER,
@@ -130,6 +135,7 @@ class MosRuCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         entry = self.config_entry
         entry.async_on_unload(self.hass.bus.async_listen("telegram_callback", self._on_callback))
         entry.async_on_unload(self.hass.bus.async_listen("telegram_command", self._on_command))
+        entry.async_on_unload(self.hass.bus.async_listen("mobile_app_notification_action", self._on_mobile))
         if int(self.options.get(CONF_DAY, DEFAULT_DAY)):
             at = dt_util.parse_time(self.options.get(CONF_TIME, DEFAULT_TIME))
             if at:
@@ -352,16 +358,55 @@ class MosRuCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._store.async_save(self._state)
         self.async_update_listeners()
 
-    # ── Telegram ─────────────────────────────────────────────────────────
+    # ── Уведомления ──────────────────────────────────────────────────────
 
     def _cb(self, action: str, preview: dict[str, Any]) -> str:
         return f"{CALLBACK_PREFIX} {action} {preview['id']}"
 
-    def _target(self) -> dict[str, Any] | None:
+    def _channels(self) -> list[str]:
+        opts = self.options
+        if channels := opts.get(CONF_CHANNELS):
+            return list(channels)
+        # Записи до появления выбора канала отправляли в Telegram.
+        return [CHANNEL_TELEGRAM] if self.hass.services.has_service("telegram_bot", "send_message") else []
+
+    def _tg_target(self) -> dict[str, Any] | None:
+        if CHANNEL_TELEGRAM not in self._channels():
+            return None
         if not self.hass.services.has_service("telegram_bot", "send_message"):
             return None
         entity_id = self.options.get(CONF_TELEGRAM)
         return {"entity_id": entity_id} if entity_id else {}
+
+    def _mobile_service(self, entity_id: str) -> str | None:
+        """Сущность телефона → действие notify.mobile_app_*, которому можно передать кнопки."""
+        domain, _, name = entity_id.partition(".")
+        if domain == "notify" and name.startswith("mobile_app_") and self.hass.services.has_service(domain, name):
+            return entity_id
+        reg = er.async_get(self.hass).async_get(entity_id)
+        entry = self.hass.config_entries.async_get_entry(reg.config_entry_id) if reg and reg.config_entry_id else None
+        device = (entry.data.get("device_name") if entry and entry.domain == "mobile_app" else None)
+        if not device:
+            return None
+        service = f"mobile_app_{slugify(device)}"
+        return f"notify.{service}" if self.hass.services.has_service("notify", service) else None
+
+    def _mobile_targets(self) -> list[str]:
+        if CHANNEL_MOBILE not in self._channels():
+            return []
+        chosen = list(self.options.get(CONF_MOBILE) or [])
+        if not chosen:
+            return [
+                f"notify.{name}"
+                for name in self.hass.services.async_services().get("notify", {})
+                if name.startswith("mobile_app_")
+            ]
+        targets: list[str] = []
+        for entity_id in chosen:
+            if service := self._mobile_service(entity_id):
+                if service not in targets:
+                    targets.append(service)
+        return targets
 
     def _bot_entry_id(self) -> str | None:
         entity_id = self.options.get(CONF_TELEGRAM)
@@ -385,32 +430,73 @@ class MosRuCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return int(sub.data["chat_id"]) if sub and "chat_id" in sub.data else None
 
     async def _send(self, text: str, buttons: list | None = None) -> dict[str, Any]:
-        target = self._target()
-        if target is None:
+        """Отправить во все выбранные каналы. Возвращает данные сообщения Telegram."""
+        sent: dict[str, Any] = {}
+        delivered = False
+        errors: list[str] = []
+        if (target := self._tg_target()) is not None:
+            data: dict[str, Any] = {**target, "message": text, "parse_mode": "plain_text"}
+            if buttons:
+                data["inline_keyboard"] = [[list(b) for b in row] for row in buttons]
+            try:
+                response = await self.hass.services.async_call(
+                    "telegram_bot", "send_message", data, blocking=True, return_response=True
+                )
+                sent = dict(((response or {}).get("chats") or [{}])[0])
+                delivered = True
+            except HomeAssistantError as err:
+                errors.append(f"Telegram: {err}")
+        preview_id = buttons[0][0][1].split()[2] if buttons else None
+        actions = []
+        if buttons:
+            actions = [
+                {"action": f"{MOBILE_PREFIX}{cb.split()[1].upper()}_{preview_id}", "title": label}
+                for row in buttons for label, cb in row
+            ]
+        for entity_id in self._mobile_targets():
+            domain, service = entity_id.split(".", 1)
+            data = {"title": "Mos.ru Metrics", "message": text, "data": {"tag": f"{DOMAIN}_{self.config_entry.entry_id}"}}
+            if actions:
+                data["data"]["actions"] = actions
+            try:
+                await self.hass.services.async_call(domain, service, data, blocking=True)
+                delivered = True
+            except HomeAssistantError as err:
+                errors.append(f"{entity_id}: {err}")
+        if not delivered:
+            if errors:
+                raise HomeAssistantError("; ".join(errors))
             persistent_notification.async_create(
                 self.hass, text, title="Mos.ru Metrics", notification_id=f"{DOMAIN}_{self.config_entry.entry_id}"
             )
-            return {}
-        data: dict[str, Any] = {**target, "message": text, "parse_mode": "plain_text"}
-        if buttons:
-            data["inline_keyboard"] = [[list(b) for b in row] for row in buttons]
-        response = await self.hass.services.async_call(
-            "telegram_bot", "send_message", data, blocking=True, return_response=True
-        )
-        chats = (response or {}).get("chats") or [{}]
-        return dict(chats[0])
+        for err in errors:
+            _LOGGER.warning("Уведомление не отправлено: %s", err)
+        return sent
 
     async def _edit(self, preview: dict[str, Any], text: str) -> None:
-        target = self._target()
-        if target is None or not preview.get("message_id"):
-            return
-        try:
-            await self.hass.services.async_call("telegram_bot", "edit_message", {
-                **target, "message_id": preview["message_id"], "message": text,
-                "parse_mode": "plain_text",
+        target = self._tg_target()
+        if target is not None and preview.get("message_id"):
+            try:
+                await self.hass.services.async_call("telegram_bot", "edit_message", {
+                    **target, "message_id": preview["message_id"], "message": text,
+                    "parse_mode": "plain_text",
+                }, blocking=True)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Не удалось обновить сообщение Telegram: %s", err)
+        if self._mobile_targets():
+            # Уведомление приложения нельзя отредактировать — отправляем новое.
+            try:
+                await self._send_mobile_only(text)
+            except HomeAssistantError as err:
+                _LOGGER.warning("Не удалось обновить уведомление приложения: %s", err)
+
+    async def _send_mobile_only(self, text: str) -> None:
+        for entity_id in self._mobile_targets():
+            domain, service = entity_id.split(".", 1)
+            await self.hass.services.async_call(domain, service, {
+                "title": "Mos.ru Metrics", "message": text,
+                "data": {"tag": f"{DOMAIN}_{self.config_entry.entry_id}"},
             }, blocking=True)
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("Не удалось обновить сообщение Telegram: %s", err)
 
     async def _answer(self, event: Event, text: str) -> None:
         data: dict[str, Any] = {"callback_query_id": event.data["id"], "message": text}
@@ -468,8 +554,9 @@ class MosRuCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return True
         return False
 
-    async def _handle(self, event: Event, action: str, preview_id: str) -> None:
-        await self._answer(event, {"send": "Отправляю…", "refresh": "Обновляю…"}.get(action, "Пропущено"))
+    async def _handle(self, event: Event | None, action: str, preview_id: str) -> None:
+        if event is not None:
+            await self._answer(event, {"send": "Отправляю…", "refresh": "Обновляю…"}.get(action, "Пропущено"))
         try:
             if action == "send":
                 await self.async_confirm(preview_id)
@@ -482,6 +569,20 @@ class MosRuCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await self._send(str(err))
         finally:
             self._busy.discard(preview_id)
+
+    @callback
+    def _on_mobile(self, event: Event) -> None:
+        action_id = str(event.data.get("action") or "")
+        if not action_id.startswith(MOBILE_PREFIX):
+            return
+        action, _, preview_id = action_id[len(MOBILE_PREFIX):].lower().partition("_")
+        preview = self._state.get("pending")
+        if not preview or preview["id"] != preview_id or preview_id in self._busy:
+            return
+        self._busy.add(preview_id)
+        self.config_entry.async_create_background_task(
+            self.hass, self._handle(None, action, preview_id), "mosru_mobile"
+        )
 
     @callback
     def _on_command(self, event: Event) -> None:
