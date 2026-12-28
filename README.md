@@ -37,20 +37,20 @@ actions:
 
 Строки таблицы собираются в список и выводятся через `join`. Иначе Jinja оставляет пустые строки, и Markdown обрывает таблицу после первой строки.
 
-Подставьте свои сенсоры и helper-ы. В примере два счётчика ХВС, два ГВС и трёхтарифное электричество. Если в платёжке вода считается вместе с водоотведением, в helper воды укажите сумму двух тарифов.
+Замените шаблонные entity id на свои. В примере два счётчика ХВС, два ГВС и трёхтарифное электричество. Если в платёжке вода считается вместе с водоотведением, в helper воды укажите сумму двух тарифов.
 
 ```yaml
 type: markdown
 title: Расход с последней передачи
 content: |
   {% set rows = [
-    {"name": "ХВС 1", "now": "sensor.neptun_smart_water_counter_s2_p1", "portal": "sensor.mosrumetrics_khvs_no63601505_na_mos_ru", "rate": "input_number.stoimost_khvs", "unit": "м³"},
-    {"name": "ХВС 2", "now": "sensor.neptun_smart_water_counter_s4_p1", "portal": "sensor.mosrumetrics_khvs_no63601506_na_mos_ru", "rate": "input_number.stoimost_khvs", "unit": "м³"},
-    {"name": "ГВС 1", "now": "sensor.neptun_smart_water_counter_s2_p2", "portal": "sensor.mosrumetrics_gvs_no63599658_na_mos_ru", "rate": "input_number.stoimost_gvs", "unit": "м³"},
-    {"name": "ГВС 2", "now": "sensor.neptun_smart_water_counter_s4_p2", "portal": "sensor.mosrumetrics_gvs_no63600023_na_mos_ru", "rate": "input_number.stoimost_gvs", "unit": "м³"},
-    {"name": "Электричество T1", "now": "sensor.elektrichestvo_pik", "portal": "sensor.mosrumetrics_elektrichestvo_t1_na_mos_ru", "rate": "input_number.stoimost_ee_t1", "unit": "кВт·ч"},
-    {"name": "Электричество T2", "now": "sensor.elektrichestvo_night", "portal": "sensor.mosrumetrics_elektrichestvo_t2_na_mos_ru", "rate": "input_number.stoimost_ee_t2", "unit": "кВт·ч"},
-    {"name": "Электричество T3", "now": "sensor.elektrichestvo_pp", "portal": "sensor.mosrumetrics_elektrichestvo_t3_na_mos_ru", "rate": "input_number.stoimost_ee_t3", "unit": "кВт·ч"}
+    {"name": "ХВС 1", "now": "sensor.cold_water_1", "portal": "sensor.cold_water_1_on_mos_ru", "rate": "input_number.cold_water_price", "unit": "м³"},
+    {"name": "ХВС 2", "now": "sensor.cold_water_2", "portal": "sensor.cold_water_2_on_mos_ru", "rate": "input_number.cold_water_price", "unit": "м³"},
+    {"name": "ГВС 1", "now": "sensor.hot_water_1", "portal": "sensor.hot_water_1_on_mos_ru", "rate": "input_number.hot_water_price", "unit": "м³"},
+    {"name": "ГВС 2", "now": "sensor.hot_water_2", "portal": "sensor.hot_water_2_on_mos_ru", "rate": "input_number.hot_water_price", "unit": "м³"},
+    {"name": "Электричество T1", "now": "sensor.electricity_t1", "portal": "sensor.electricity_t1_on_mos_ru", "rate": "input_number.electricity_t1_price", "unit": "кВт·ч"},
+    {"name": "Электричество T2", "now": "sensor.electricity_t2", "portal": "sensor.electricity_t2_on_mos_ru", "rate": "input_number.electricity_t2_price", "unit": "кВт·ч"},
+    {"name": "Электричество T3", "now": "sensor.electricity_t3", "portal": "sensor.electricity_t3_on_mos_ru", "rate": "input_number.electricity_t3_price", "unit": "кВт·ч"}
   ] %}
   {% set ns = namespace(total=0, lines=[]) %}
   {% for row in rows %}
